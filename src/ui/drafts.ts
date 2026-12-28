@@ -1,3 +1,7 @@
+import { startingCampaign } from "../app/state";
+export function draftId(id: string | null) {
+  return startingCampaign() ? "new-campaign" : id;
+}
 const DRAFT_PREFIX = "tachyon-composer-draft:";
 
 export function composerDraftKey(sessionId: string | null): string {

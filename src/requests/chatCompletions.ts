@@ -25,6 +25,7 @@ export async function streamChatCompletions(
     payload: Record<string, unknown>;
     signal: AbortSignal;
     errorLabel: string;
+    requireComplete?: boolean;
   },
   onDelta: (delta: TransportDelta) => Promise<void> | void,
 ): Promise<void> {
@@ -71,7 +72,9 @@ export async function streamChatCompletions(
       const data = trimmed.slice(5).trim();
       if (data === "[DONE]") return;
       const json = JSON.parse(data) as {
+        error?: unknown;
         choices?: {
+          finish_reason?: string | null;
           delta?: {
             content?: string;
             reasoning?: string;
@@ -81,6 +84,12 @@ export async function streamChatCompletions(
           };
         }[];
       };
+      const finish = json.choices?.[0]?.finish_reason;
+      if (
+        input.requireComplete &&
+        (json.error || (finish && finish !== "stop"))
+      )
+        throw Error("Incomplete response");
       const delta = json.choices?.[0]?.delta;
       if (!delta) continue;
       if (
@@ -98,4 +107,6 @@ export async function streamChatCompletions(
         });
     }
   }
+  if (input.requireComplete && buffer.trim() !== "data: [DONE]")
+    throw Error("Interrupted response");
 }

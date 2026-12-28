@@ -3,8 +3,10 @@ import type { AppState } from "../app/state";
 import { normalizeMessageForDisplay } from "../messages/display";
 import { siblings } from "../messages/tree";
 import { currentSettings, viewedHasInflight } from "../app/actions";
-import { composerDraftKey, readComposerDraft } from "./drafts";
+import { startingCampaign } from "../app/state";
+import { draftId, composerDraftKey, readComposerDraft } from "./drafts";
 import { FONT_OPTIONS } from "../settings/settings";
+import { reviews } from "./importReview";
 import { APP_COMMIT } from "../version";
 import { getGithubSyncState } from "../sync/state";
 import { resolveAgentProvider } from "../agents/providers";
@@ -560,12 +562,14 @@ function activeElementIsAuxiliaryInput(app: HTMLElement): boolean {
 export function render(app: HTMLElement, state: AppState): void {
   const settings = currentSettings();
   const previousSessionId = app.dataset.renderSessionId ?? "";
-  const nextSessionId = state.sessionId ?? "";
+  const nextSessionId = draftId(state.sessionId) ?? "";
   const rightSidebarCollapsed =
     "rightSidebarCollapsed" in app.dataset
       ? app.dataset.rightSidebarCollapsed !== "false"
       : defaultRightSidebarCollapsed(settings.rightSidebarCollapsed);
-  const rightSidebarTab = app.dataset.rightSidebarTab ?? "sessions";
+  const rightSidebarTab =
+    app.dataset.rightSidebarTab ??
+    (state.session?.campaign || startingCampaign() ? "campaigns" : "sessions");
   const previousConversation = app.querySelector<HTMLElement>(".conversation");
   const previousScrollTop = previousConversation?.scrollTop ?? 0;
   const previousConversationNearBottom = previousConversation
@@ -798,9 +802,10 @@ function renderBackToTopButton(className: string): string {
 function renderComposerControls(state: AppState): string {
   const settings = currentSettings();
   const hasVisibleMessages = state.visible.some((m) => !m.deletedAt);
-  const newChatButton = state.session
-    ? `<button class="left-text-button" type="button" data-action="new-session" aria-label="new chat" title="new chat">new chat</button>`
-    : "";
+  const newChatButton =
+    state.session || startingCampaign()
+      ? `<button class="left-text-button" type="button" data-action="new-session" aria-label="new chat" title="new chat">new chat</button>`
+      : "";
   const copyButton = hasVisibleMessages
     ? `<button class="left-text-button" type="button" data-copy-conversation aria-label="Copy conversation" title="Copy conversation">copy conversation</button>`
     : "";
@@ -820,15 +825,15 @@ function renderComposerControls(state: AppState): string {
 
 function renderComposerInput(state: AppState, app: HTMLElement): string {
   const abort = viewedHasInflight();
-  const draftKey = composerDraftKey(state.sessionId);
+  const draftKey = composerDraftKey(draftId(state.sessionId));
   const draft =
     app.dataset.composerDraftKey === draftKey
       ? (app.dataset.composerDraft ?? "")
-      : readComposerDraft(state.sessionId);
+      : readComposerDraft(draftId(state.sessionId));
   const desktopBackToTopButton = state.visible.some((m) => !m.deletedAt)
     ? `<div class="composer-bottom-actions">${renderBackToTopButton("desktop-only")}</div>`
     : "";
-  return `<form class="composer" data-compose><div class="composer-box"><textarea name="message" rows="1" enterkeyhint="send" placeholder="Message (empty for assistant-only)">${esc(draft)}</textarea><button class="icon-button send-button" type="submit" aria-label="${abort ? "Abort" : "Send"}" title="${abort ? "Abort" : "Send"}">${abort ? "halt" : "send"}</button></div>${desktopBackToTopButton}</form>`;
+  return `<form class="composer" data-compose><div class="composer-box"><textarea name="message" rows="1" enterkeyhint="send" placeholder="${startingCampaign() ? "Start a mystery at the last train of the night." : "Message (empty for assistant-only)"}">${esc(draft)}</textarea><button class="icon-button send-button" type="submit" aria-label="${abort ? "Abort" : "Send"}" title="${abort ? "Abort" : "Send"}">${abort ? "halt" : "send"}</button></div>${desktopBackToTopButton}</form>`;
 }
 
 function renderRightSidebar(
@@ -841,14 +846,33 @@ function renderRightSidebar(
   app: HTMLElement,
   activeTab: string,
 ): string {
-  const tab = ["sessions", "agents", "data", "settings"].includes(activeTab)
+  const tab = ["sessions", "campaigns", "agents", "data", "settings"].includes(
+    activeTab,
+  )
     ? activeTab
     : "sessions";
-  return `<div class="right-sidebar-content"><div class="mobile-sidebar-header"><span class="app-mark">menu</span><button class="icon-button borderless-icon" type="button" data-toggle-right-sidebar aria-label="close sidebar" title="close sidebar">close</button></div><div class="right-tabs"><button class="left-text-button right-tab ${tab === "sessions" ? "active" : ""}" data-right-tab="sessions">sessions</button><button class="left-text-button right-tab ${tab === "agents" ? "active" : ""}" data-right-tab="agents">agents</button><button class="left-text-button right-tab ${tab === "data" ? "active" : ""}" data-right-tab="data">data</button><button class="left-text-button right-tab ${tab === "settings" ? "active" : ""}" data-right-tab="settings">settings</button></div>${tab === "sessions" ? renderSessionsPanel(state) : tab === "settings" ? renderSettingsPanel(settings, state, app) : tab === "agents" ? renderAgentsPanel(state, app) : renderDataPanel(app)}</div>`;
+  return `<div class="right-sidebar-content"><div class="mobile-sidebar-header"><span class="app-mark">menu</span><button class="icon-button borderless-icon" type="button" data-toggle-right-sidebar aria-label="close sidebar" title="close sidebar">close</button></div><div class="right-tabs"><button class="left-text-button right-tab ${tab === "sessions" ? "active" : ""}" data-right-tab="sessions">sessions</button><button class="left-text-button right-tab ${tab === "campaigns" ? "active" : ""}" data-right-tab="campaigns">campaigns</button><button class="left-text-button right-tab ${tab === "agents" ? "active" : ""}" data-right-tab="agents">agents</button><button class="left-text-button right-tab ${tab === "data" ? "active" : ""}" data-right-tab="data">data</button><button class="left-text-button right-tab ${tab === "settings" ? "active" : ""}" data-right-tab="settings">settings</button></div>${tab === "sessions" || tab === "campaigns" ? renderSessionsPanel(state, tab === "campaigns") : tab === "settings" ? renderSettingsPanel(settings, state, app) : tab === "agents" ? renderAgentsPanel(state, app) : renderDataPanel(app)}</div>`;
 }
 
-function renderSessionsPanel(state: AppState): string {
-  return `<section class="right-panel"><nav class="left-session-nav"><ul>${state.sessions.map((s) => `<li class="session-row"><button class="session-link ${state.session?.id === s.id ? "active" : ""}" data-open-session="${s.id}" title="open chat">${esc(s.title)}</button><button class="left-text-button" data-archive-session="${s.id}" aria-label="archive chat" title="archive chat">archive</button></li>`).join("")}</ul><details class="archive-panel"><summary>archived</summary><ul>${state.archivedSessions.map((s) => `<li class="session-row"><button class="session-link" data-open-session="${s.id}" title="open archived chat">${esc(s.title)}</button><button class="left-text-button" data-unarchive-session="${s.id}" aria-label="restore chat" title="restore chat">restore</button></li>`).join("")}</ul></details></nav></section>`;
+function renderSessionsPanel(state: AppState, campaign: boolean): string {
+  const create = campaign
+    ? '<button type="button" class="left-text-button full-width-text-button" data-new-campaign>new campaign</button><p class="field-help">Uses your selected agent for planning and narration. World state travels with exports and sync.</p>'
+    : "";
+  return `<section class="right-panel">${create}<nav class="left-session-nav"><ul>${state.sessions
+    .filter((s) => !!s.campaign === campaign)
+    .map(
+      (s) =>
+        `<li class="session-row"><button class="session-link ${state.session?.id === s.id ? "active" : ""}" data-open-session="${s.id}" title="open chat">${esc(s.title)}</button><button class="left-text-button" data-archive-session="${s.id}" aria-label="archive chat" title="archive chat">archive</button></li>`,
+    )
+    .join(
+      "",
+    )}</ul><details class="archive-panel"><summary>archived</summary><ul>${state.archivedSessions
+    .filter((s) => !!s.campaign === campaign)
+    .map(
+      (s) =>
+        `<li class="session-row"><button class="session-link" data-open-session="${s.id}" title="open archived chat">${esc(s.title)}</button><button class="left-text-button" data-unarchive-session="${s.id}" aria-label="restore chat" title="restore chat">restore</button></li>`,
+    )
+    .join("")}</ul></details></nav></section>`;
 }
 
 function renderSettingsPanel(
@@ -929,6 +953,7 @@ function renderSettingsPanel(
         <button class="left-text-button save-settings-button" data-save-settings>save</button>
       </div>
 
+      <button type="button" class="left-text-button" data-check-updates>check for updates</button><span role="status" class="field-help" data-update-status></span>
       <p class="settings-version">version ${esc(APP_COMMIT.slice(0, 7))}</p>
     </section>
   `;
@@ -1099,12 +1124,7 @@ interface ParsedImportReview {
 }
 
 function parseImportReview(app: HTMLElement): ParsedImportReview | null {
-  if (!app.dataset.importReview) return null;
-  try {
-    return JSON.parse(app.dataset.importReview) as ParsedImportReview;
-  } catch {
-    return null;
-  }
+  return reviews.get(app)?.review ?? null;
 }
 
 function parseImportResolutions(app: HTMLElement): Record<string, string> {
@@ -1217,6 +1237,8 @@ function renderImportFieldDiff(field: {
   incoming: string;
   text: boolean;
 }): string {
+  if (field.field === "checkpoint")
+    return `<p class="field-help">Campaign state changed</p>`;
   if (field.text)
     return `<details class="import-field-diff"><summary>${esc(field.field)}</summary><pre><span class="diff-local">local</span>\n${esc(field.local)}\n\n<span class="diff-incoming">incoming</span>\n${esc(field.incoming)}</pre></details>`;
   return `<table class="import-field-table"><tbody><tr><th scope="row">${esc(field.field)}</th><td><span class="field-help">local</span><br>${esc(field.local)}</td><td><span class="field-help">incoming</span><br>${esc(field.incoming)}</td></tr></tbody></table>`;

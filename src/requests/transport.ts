@@ -11,6 +11,7 @@ export interface TransportRequest {
   sessionId: string;
   apiKey?: string;
   signal: AbortSignal;
+  requireComplete?: boolean;
 }
 
 export interface TransportDelta {

@@ -7,6 +7,7 @@ export interface SessionRecord {
   updatedAt: number;
   archived: boolean;
   rootMessageId: string | null;
+  campaign?: boolean;
 }
 
 export interface MessageRecord {
@@ -21,6 +22,7 @@ export interface MessageRecord {
   deletedAt?: number;
   reasoning?: string;
   reasoningDetails?: unknown[];
+  checkpoint?: import("../campaign/engine").Checkpoint;
 }
 
 export interface AgentRecord {

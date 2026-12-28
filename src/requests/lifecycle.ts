@@ -15,7 +15,8 @@ import {
 import { debugTransport } from "./debug";
 import { openAICompatibleTransport } from "./openaiCompatible";
 import { openRouterTransport } from "./openrouter";
-import { isAbort, type Transport } from "./transport";
+import { campaignTurn } from "../campaign/turn";
+import { isAbort, type Transport, type TransportDelta } from "./transport";
 
 export interface RuntimeRequest {
   sessionId: string;
@@ -56,6 +57,7 @@ export async function startRequest(input: {
   text: string;
   notify: Notify;
   transport?: Transport;
+  campaign?: boolean;
 }): Promise<string> {
   const reservedSessionId = input.sessionId;
   const reserveController = new AbortController();
@@ -108,7 +110,10 @@ export async function startRequest(input: {
       throw new Error("Selected parent message is invalid.");
 
     const requestMessages: MessageRecord[] = [];
-    if (!session) session = makeSession(deriveTitle(input.text));
+    if (!session) {
+      session = makeSession(deriveTitle(input.text));
+      if (input.campaign) session.campaign = true;
+    }
     const sessionId = session.id;
     if (!reservedSessionId && requestRegistry.has(sessionId))
       throw new Error("This session already has an inflight request.");
@@ -152,12 +157,12 @@ export async function startRequest(input: {
 
     await transactPut({ sessions: [session], messages: requestMessages });
     setCurrentPointer(sessionId, assistant.id);
-    if (creatingSession)
-      history.pushState(
-        null,
-        "",
-        `?${new URLSearchParams({ ...Object.fromEntries(new URLSearchParams(location.search)), session: sessionId }).toString()}`,
-      );
+    if (creatingSession) {
+      const params = new URLSearchParams(location.search);
+      params.delete("campaign");
+      params.set("session", sessionId);
+      history.pushState(null, "", "?" + params);
+    }
 
     const abortController = reservedSessionId
       ? reserveController
@@ -178,47 +183,57 @@ export async function startRequest(input: {
     const apiKey = connection
       ? getConnectionApiKey(connection.id)
       : settings.openRouterApiKey;
-    void transport
-      .stream(
-        {
-          agent,
-          turns,
-          sessionId,
-          apiKey,
-          signal: abortController.signal,
-        },
-        async (delta) => {
-          const current = await getOne<MessageRecord>("messages", assistant.id);
-          if (!current || current.finalized) return;
-          const updated = {
-            ...current,
-            content: current.content + (delta.content ?? ""),
-            reasoning: delta.reasoning
-              ? (current.reasoning ?? "") + delta.reasoning
-              : current.reasoning,
-            reasoningDetails: delta.reasoningDetails?.length
-              ? [...(current.reasoningDetails ?? []), ...delta.reasoningDetails]
-              : current.reasoningDetails,
-            updatedAt: Date.now(),
-          };
-          await putOne("messages", updated);
-          window.dispatchEvent(
-            new CustomEvent("app:stream-updated", {
-              detail: {
-                messageId: assistant.id,
-                content: updated.content,
-                reasoning: updated.reasoning,
-                reasoningDetails: updated.reasoningDetails,
-              },
-            }),
-          );
-        },
+    const request = {
+      agent,
+      turns,
+      sessionId,
+      apiKey,
+      signal: abortController.signal,
+    };
+    const onDelta = async (delta: TransportDelta) => {
+      const current = await getOne<MessageRecord>("messages", assistant.id);
+      if (!current || current.finalized) return;
+      const updated = {
+        ...current,
+        content: current.content + (delta.content ?? ""),
+        reasoning: delta.reasoning
+          ? (current.reasoning ?? "") + delta.reasoning
+          : current.reasoning,
+        reasoningDetails: delta.reasoningDetails?.length
+          ? [...(current.reasoningDetails ?? []), ...delta.reasoningDetails]
+          : current.reasoningDetails,
+        updatedAt: Date.now(),
+      };
+      await putOne("messages", updated);
+      window.dispatchEvent(
+        new CustomEvent("app:stream-updated", {
+          detail: {
+            messageId: assistant.id,
+            content: updated.content,
+            reasoning: updated.reasoning,
+            reasoningDetails: updated.reasoningDetails,
+          },
+        }),
+      );
+    };
+    const campaign = session.campaign;
+    const run = campaign
+      ? campaignTurn(transport, request, contextRecords, (content) =>
+          onDelta({ content }),
+        )
+      : transport.stream(request, onDelta);
+    void run
+      .then((checkpoint) =>
+        finalizeRequest(sessionId, assistant.id, checkpoint || undefined),
       )
-      .then(async () => finalizeRequest(sessionId, assistant.id))
       .catch(async (error: unknown) => {
         if (!isAbort(error))
           input.notify(
-            error instanceof Error ? error.message : String(error),
+            campaign
+              ? "Campaign turn failed. Retry with a model that supports JSON and streaming."
+              : error instanceof Error
+                ? error.message
+                : String(error),
             "error",
           );
         await finalizeRequest(sessionId, assistant.id);
@@ -234,18 +249,29 @@ export async function startRequest(input: {
 export async function finalizeRequest(
   sessionId: string,
   assistantId: string,
+  checkpoint?: MessageRecord["checkpoint"],
 ): Promise<void> {
   const entry = requestRegistry.get(sessionId);
   if (!entry || entry.assistantMessageId !== assistantId) return;
-  requestRegistry.delete(sessionId);
-  const msg = await getOne<MessageRecord>("messages", assistantId);
-  if (msg && !msg.finalized)
-    await putOne("messages", {
-      ...msg,
-      finalized: true,
-      updatedAt: Date.now(),
-    });
-  window.dispatchEvent(new CustomEvent("app:changed"));
+  try {
+    const msg = await getOne<MessageRecord>("messages", assistantId);
+    if (msg && !msg.finalized)
+      await transactPut({
+        messages: [
+          {
+            ...msg,
+            ...(checkpoint && !entry.abortController.signal.aborted
+              ? { checkpoint }
+              : {}),
+            finalized: true,
+            updatedAt: Date.now(),
+          },
+        ],
+      });
+  } finally {
+    requestRegistry.delete(sessionId);
+    window.dispatchEvent(new CustomEvent("app:changed"));
+  }
 }
 
 export function abortRequest(sessionId: string): void {
