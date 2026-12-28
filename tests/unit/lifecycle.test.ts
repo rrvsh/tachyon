@@ -28,6 +28,60 @@ describe("request lifecycle", () => {
     });
     history.replaceState(null, "", "?debug=1");
   });
+  it.each(["abort", "empty", "invalid", "failure", "thinking"])(
+    "does not commit a campaign checkpoint on %s",
+    async (mode) => {
+      const sessionId = "campaign";
+      await putOne("sessions", {
+        id: sessionId,
+        campaign: true,
+        title: "Campaign",
+        rootMessageId: null,
+        createdAt: 1,
+        updatedAt: 1,
+        archived: false,
+      });
+      const notify = vi.fn();
+      let planning = true;
+      await startRequest({
+        sessionId,
+        parentId: null,
+        text: "begin",
+        notify,
+        transport: {
+          async stream(_request, delta) {
+            if (planning) {
+              planning = false;
+              await delta({
+                content:
+                  mode === "invalid"
+                    ? "private-sentinel"
+                    : JSON.stringify({ minutes: 0, action: { set: {} } }),
+              });
+              return;
+            }
+            if (mode === "abort")
+              requestRegistry.get(sessionId)?.abortController.abort();
+            if (mode === "failure") throw Error("private-sentinel");
+            await delta({
+              content:
+                mode === "empty"
+                  ? " "
+                  : mode === "thinking"
+                    ? "<think>only</think>"
+                    : "result",
+            });
+          },
+        },
+      });
+      await vi.waitFor(() => expect(requestRegistry.size).toBe(0));
+      const messages = await getAll<MessageRecord>("messages");
+      expect(messages.some((m) => m.checkpoint)).toBe(false);
+      expect(JSON.stringify([messages, notify.mock.calls])).not.toContain(
+        "private-sentinel",
+      );
+    },
+  );
   it("creates session, user, assistant and finalizes streamed assistant", async () => {
     await startRequest({
       sessionId: null,

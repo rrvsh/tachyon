@@ -1,3 +1,4 @@
+import { checkpointSchema } from "../campaign/engine";
 import type {
   AgentRecord,
   ConnectionRecord,
@@ -27,6 +28,7 @@ export function validateSession(value: unknown): value is SessionRecord {
   return (
     hasString(value, "id") &&
     String(value.id).length === 8 &&
+    (value.campaign === undefined || typeof value.campaign === "boolean") &&
     hasString(value, "title") &&
     hasNumber(value, "createdAt") &&
     hasNumber(value, "updatedAt") &&
@@ -70,6 +72,13 @@ export function validateMessage(value: unknown): value is MessageRecord {
     "reasoningDetails" in value &&
     value.reasoningDetails !== undefined &&
     !Array.isArray(value.reasoningDetails)
+  )
+    return false;
+  if (
+    value.checkpoint !== undefined &&
+    (value.role !== "assistant" ||
+      !value.finalized ||
+      !checkpointSchema.safeParse(value.checkpoint).success)
   )
     return false;
   return value.role === "assistant" || value.finalized === true;

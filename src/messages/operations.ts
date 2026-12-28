@@ -58,6 +58,7 @@ export function copyPathToNewSession(
       ...old,
       id,
       sessionId: session.id,
+      checkpoint: targetContent?.id === old.id ? undefined : old.checkpoint,
       parentId: old.parentId ? (idMap.get(old.parentId) ?? null) : null,
       content:
         targetContent?.id === old.id ? targetContent.content : old.content,
@@ -96,6 +97,7 @@ export function editInPlace(
     copied.push({
       ...old,
       id,
+      checkpoint: undefined,
       parentId,
       content: old.id === targetId ? newContent : old.content,
       deletedAt: old.id === targetId ? undefined : old.deletedAt,
@@ -133,6 +135,7 @@ export function editWithSubtree(
     return {
       ...old,
       id,
+      checkpoint: undefined,
       parentId: old.id === target.id ? old.parentId : idMap.get(old.parentId!)!,
       content: old.id === target.id ? newContent : old.content,
       deletedAt: old.id === target.id ? undefined : old.deletedAt,

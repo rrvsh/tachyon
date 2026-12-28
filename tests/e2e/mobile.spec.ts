@@ -22,6 +22,20 @@ test("mobile first load keeps composer visible and sidebar collapsed", async ({
     .toBe(true);
 });
 
+test("campaign creation returns to the mobile composer", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "expand right sidebar" }).click();
+  await page.getByRole("button", { name: "campaigns" }).click();
+  await page.getByRole("button", { name: "new campaign" }).click();
+  await expect(page).toHaveURL(/campaign=1/);
+  await expect(page.locator(".right-sidebar")).toHaveAttribute(
+    "aria-hidden",
+    "true",
+  );
+  await page.locator("[name=message]").fill("A quiet morning");
+  await expect(page.locator("[name=message]")).toHaveValue("A quiet morning");
+});
+
 test("mobile sidebar opens as an overlay with usable tabs", async ({
   page,
 }) => {

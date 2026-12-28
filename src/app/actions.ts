@@ -26,12 +26,13 @@ import {
   saveSettings,
   setCurrentPointer,
 } from "../settings/settings";
-import { notify, sessionIdFromUrl } from "./state";
+import { notify, sessionIdFromUrl, startingCampaign } from "./state";
 
 export async function send(text: string): Promise<boolean> {
   try {
     await startRequest({
       sessionId: sessionIdFromUrl(),
+      campaign: startingCampaign(),
       parentId: await currentMessageId(),
       text,
       notify,
@@ -62,6 +63,13 @@ export function viewedHasInflight(): boolean {
   const sid = sessionIdFromUrl();
   return !!sid && hasInflight(sid);
 }
+export function newCampaign(): void {
+  const params = new URLSearchParams(location.search);
+  params.delete("session");
+  params.set("campaign", "1");
+  history.pushState(null, "", "?" + params);
+  window.dispatchEvent(new CustomEvent("app:changed"));
+}
 export function newSession(): void {
   history.pushState(
     null,
@@ -73,6 +81,7 @@ export function newSession(): void {
 }
 export function openSession(id: string): void {
   const p = new URLSearchParams(location.search);
+  p.delete("campaign");
   p.set("session", id);
   history.pushState(null, "", `?${p.toString()}`);
   window.dispatchEvent(new CustomEvent("app:changed"));
@@ -149,6 +158,8 @@ export async function forkMessage(
     path,
     editedContent ? { id: targetId, content: editedContent } : undefined,
   );
+  if ((await getOne<SessionRecord>("sessions", sid))?.campaign)
+    session.campaign = true;
   await transactPut({ sessions: [session], messages: copied });
   openSession(session.id);
   setCurrentPointer(

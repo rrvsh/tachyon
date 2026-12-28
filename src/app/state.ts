@@ -45,6 +45,11 @@ export function clearNotice(index: number, kind: "error" | "info"): void {
   window.dispatchEvent(new CustomEvent("app:changed"));
 }
 
+export function startingCampaign() {
+  const params = new URLSearchParams(location.search);
+  return !params.has("session") && params.has("campaign");
+}
+
 export function sessionIdFromUrl(): string | null {
   return new URLSearchParams(location.search).get("session");
 }

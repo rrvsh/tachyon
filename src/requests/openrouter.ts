@@ -5,7 +5,7 @@ import {
 } from "./chatCompletions";
 
 export const openRouterTransport: Transport = {
-  async stream({ agent, turns, apiKey, signal }, onDelta) {
+  async stream({ agent, turns, apiKey, signal, requireComplete }, onDelta) {
     await streamChatCompletions(
       {
         url: "https://openrouter.ai/api/v1/chat/completions",
@@ -16,6 +16,7 @@ export const openRouterTransport: Transport = {
         },
         payload: buildChatCompletionsPayload(agent, turns),
         signal,
+        requireComplete,
         errorLabel: "OpenRouter",
       },
       onDelta,

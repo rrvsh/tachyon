@@ -12,6 +12,7 @@ import {
   forkMessage,
   forgetConnectionApiKey,
   importJsonText,
+  newCampaign,
   newSession,
   openSession,
   regenerate,
@@ -38,11 +39,14 @@ import {
   updateGithubSyncConfig,
 } from "../sync/state";
 import {
+  draftId,
   clearComposerDraft,
   composerDraftKey,
   writeComposerDraft,
 } from "./drafts";
 
+import { reviews } from "./importReview";
+import { checkUpdates } from "./update";
 async function setImportReview(
   app: HTMLElement,
   text: string,
@@ -51,8 +55,7 @@ async function setImportReview(
   const review = await analyzeImportJsonText(text);
   const { file: _file, ...reviewSummary } = review;
   void _file;
-  app.dataset.importReviewText = text;
-  app.dataset.importReview = JSON.stringify(reviewSummary);
+  reviews.set(app, { text, review: reviewSummary });
   app.dataset.importReviewSource = source;
   delete app.dataset.importResolutions;
 }
@@ -76,8 +79,7 @@ async function refreshSyncImportReview(app: HTMLElement): Promise<void> {
 }
 
 function clearImportReview(app: HTMLElement): void {
-  delete app.dataset.importReview;
-  delete app.dataset.importReviewText;
+  reviews.delete(app);
   delete app.dataset.importReviewSource;
   delete app.dataset.importResolutions;
   delete app.dataset.importActionStatus;
@@ -114,8 +116,18 @@ export function bindEvents(app: HTMLElement): void {
     }
     if (target.matches("[data-add-param]")) return addExtraParamRow(app);
     const open = target.getAttribute("data-open-session");
-    if (open) return openSession(open);
-    if (target.matches('[data-action="new-session"]')) return newSession();
+    if (target.matches("[data-check-updates]"))
+      return checkUpdates(target as HTMLButtonElement);
+    if (open || target.matches("[data-new-campaign]")) {
+      if (window.matchMedia("(max-width: 800px)").matches)
+        app.dataset.rightSidebarCollapsed = "true";
+      if (open) return openSession(open);
+      return newCampaign();
+    }
+    if (target.matches('[data-action="new-session"]')) {
+      app.dataset.rightSidebarTab = "sessions";
+      return newSession();
+    }
     if (target.matches('[data-action="export"]')) return void exportJson();
     const archive = target.getAttribute("data-archive-session");
     if (archive) return void archiveSession(archive, true).then(refresh);
@@ -246,7 +258,7 @@ export function bindEvents(app: HTMLElement): void {
     if (target.matches("[data-import-merge]")) {
       const syncReview = app.dataset.importReviewSource === "sync";
       const syncState = getGithubSyncState();
-      let text = app.dataset.importReviewText ?? syncState.pendingImportText;
+      let text = reviews.get(app)?.text ?? syncState.pendingImportText;
       if (syncReview) {
         const remote = await fetchRemoteFile(syncState.config);
         if (!remote) {
@@ -273,9 +285,7 @@ export function bindEvents(app: HTMLElement): void {
         : {};
       if (text) {
         const currentReview = await analyzeImportJsonText(text);
-        const storedReview = app.dataset.importReview
-          ? JSON.parse(app.dataset.importReview)
-          : null;
+        const storedReview = reviews.get(app)?.review;
         if (
           JSON.stringify(currentReview.summary) !==
             JSON.stringify(storedReview?.summary) ||
@@ -309,7 +319,7 @@ export function bindEvents(app: HTMLElement): void {
     if (target.matches("[data-import-replace]")) {
       const syncReview = app.dataset.importReviewSource === "sync";
       const syncState = getGithubSyncState();
-      let text = app.dataset.importReviewText ?? syncState.pendingImportText;
+      let text = reviews.get(app)?.text ?? syncState.pendingImportText;
       if (syncReview) {
         const remote = await fetchRemoteFile(syncState.config);
         if (!remote) {
@@ -330,9 +340,7 @@ export function bindEvents(app: HTMLElement): void {
       }
       if (text) {
         const currentReview = await analyzeImportJsonText(text);
-        const storedReview = app.dataset.importReview
-          ? JSON.parse(app.dataset.importReview)
-          : null;
+        const storedReview = reviews.get(app)?.review;
         if (
           JSON.stringify(currentReview.summary) !==
             JSON.stringify(storedReview?.summary) ||
@@ -435,13 +443,14 @@ export function bindEvents(app: HTMLElement): void {
     event.preventDefault();
     const form = event.target as HTMLFormElement;
     if (form.matches("[data-compose]")) {
-      const sessionId = sessionIdFromUrl();
+      const sessionId = draftId(sessionIdFromUrl());
       if (viewedHasInflight()) abortViewed();
       else {
         const sent = await send(
           new FormData(form).get("message")?.toString() ?? "",
         );
         if (sent) {
+          window.clearTimeout(composerDraftTimer);
           clearComposerDraft(sessionId);
           delete app.dataset.composerDraftKey;
           delete app.dataset.composerDraft;
@@ -506,10 +515,15 @@ export function bindEvents(app: HTMLElement): void {
       app.dataset.editingDraft = (target as HTMLTextAreaElement).value;
     }
     if (target.matches(".composer textarea")) {
-      const sessionId = sessionIdFromUrl();
+      const sessionId = draftId(sessionIdFromUrl());
       const draft = (target as HTMLTextAreaElement).value;
       app.dataset.composerDraftKey = composerDraftKey(sessionId);
       app.dataset.composerDraft = draft;
+      // Blank chat and campaign drafts can switch before a shared debounce fires.
+      if (!sessionIdFromUrl()) {
+        writeComposerDraft(sessionId, draft);
+        return;
+      }
       window.clearTimeout(composerDraftTimer);
       composerDraftTimer = window.setTimeout(
         () => writeComposerDraft(sessionId, draft),
